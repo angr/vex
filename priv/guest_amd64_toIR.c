@@ -3670,10 +3670,16 @@ ULong dis_movx_E_G ( const VexAbiInfo* vbi,
 {
    UChar rm = getUChar(delta);
    if (epartIsReg(rm)) {
-      putIRegG(szd, pfx, rm,
-                    doScalarWidening(
-                       szs,szd,sign_extend,
-                       getIRegE(szs,pfx,rm)));
+      if (szd == szs) {
+         // mutant case, 66 0F B7 / 66 0F BF: a plain 16-bit move.
+         putIRegG(szd, pfx, rm, getIRegE(szs,pfx,rm));
+      } else {
+         // normal case
+         putIRegG(szd, pfx, rm,
+                       doScalarWidening(
+                          szs,szd,sign_extend,
+                          getIRegE(szs,pfx,rm)));
+      }
       DIP("mov%c%c%c %s,%s\n", sign_extend ? 's' : 'z',
                                nameISize(szs), 
                                nameISize(szd),
@@ -3687,10 +3693,16 @@ ULong dis_movx_E_G ( const VexAbiInfo* vbi,
       Int    len;
       HChar  dis_buf[50];
       IRTemp addr = disAMode ( &len, vbi, pfx, delta, dis_buf, 0 );
-      putIRegG(szd, pfx, rm,
-                    doScalarWidening(
-                       szs,szd,sign_extend, 
-                       loadLE(szToITy(szs),mkexpr(addr))));
+      if (szd == szs) {
+         // mutant case, 66 0F B7 / 66 0F BF: a plain 16-bit load.
+         putIRegG(szd, pfx, rm, loadLE(szToITy(szs),mkexpr(addr)));
+      } else {
+         // normal case
+         putIRegG(szd, pfx, rm,
+                       doScalarWidening(
+                          szs,szd,sign_extend,
+                          loadLE(szToITy(szs),mkexpr(addr))));
+      }
       DIP("mov%c%c%c %s,%s\n", sign_extend ? 's' : 'z',
                                nameISize(szs), 
                                nameISize(szd),
@@ -22489,7 +22501,9 @@ Long dis_ESC_0F (
 
    case 0xB7: /* MOVZXw Ew,Gv */
       if (haveF2orF3(pfx)) goto decode_failure;
-      if (sz != 4 && sz != 8)
+      /* sz == 2 (66 prefix) is a 16-bit move; accept it as the x86
+         front end does, see #250799. */
+      if (sz != 2 && sz != 4 && sz != 8)
          goto decode_failure;
       delta = dis_movx_E_G ( vbi, pfx, delta, 2, sz, False );
       return delta;
@@ -22551,7 +22565,9 @@ Long dis_ESC_0F (
 
    case 0xBF: /* MOVSXw Ew,Gv */
       if (haveF2orF3(pfx)) goto decode_failure;
-      if (sz != 4 && sz != 8)
+      /* sz == 2 (66 prefix) is a 16-bit move; accept it as the x86
+         front end does, see #250799. */
+      if (sz != 2 && sz != 4 && sz != 8)
          goto decode_failure;
       delta = dis_movx_E_G ( vbi, pfx, delta, 2, sz, True );
       return delta;
