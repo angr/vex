@@ -1939,18 +1939,29 @@ static UInt lengthAMode16 ( Int delta )
    mod_reg_rm &= 0x1F;               /* is now 000XXYYY */
    switch (mod_reg_rm) {
 
-      case 0x04: case 0x05: case 0x07:
+      /* (%bx,%si) .. (%bx), not including r/m 6. */
+      case 0x00: case 0x01: case 0x02: case 0x03:
+      case 0x04: case 0x05: /* ! 06 */ case 0x07:
+         return 1;
+
+      /* d8(%bx,%si) .. d8(%bx) */
+      case 0x08: case 0x09: case 0x0A: case 0x0B:
+      case 0x0C: case 0x0D: case 0x0E: case 0x0F:
+         return 2;
+
+      /* d16(%bx,%si) .. d16(%bx) */
+      case 0x10: case 0x11: case 0x12: case 0x13:
+      case 0x14: case 0x15: case 0x16: case 0x17:
+         return 3;
+
+      /* a register, %ax .. %di.  (Not an addr, but still handled.) */
       case 0x18: case 0x19: case 0x1A: case 0x1B:
       case 0x1C: case 0x1D: case 0x1E: case 0x1F:
          return 1;
-      case 0x00: case 0x01: case 0x02: case 0x03: case 0x06:
-         return 2;
-      case 0x08: case 0x09: case 0x0a: case 0x0b:
-      case 0x0c: case 0x0d: case 0x0e: case 0x0f:
-      case 0x14: case 0x15: case 0x16: case 0x17:
-         return 3;
-      case 0x10: case 0x11: case 0x12: case 0x13:
-         return 4;
+
+      /* a 16-bit literal address. */
+      case 0x06: return 3;
+
       default:
          vpanic("lengthAMode16");
          return 0; /*notreached*/
@@ -1959,7 +1970,7 @@ static UInt lengthAMode16 ( Int delta )
 
 static UInt lengthAMode ( Int delta )
 {
-   if (protected_mode) {
+   if (current_sz_addr == 4) {
       return lengthAMode32(delta);
    } else {
       return lengthAMode16(delta);
