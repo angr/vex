@@ -14383,7 +14383,8 @@ DisResult disInstr_X86_WRK (
       sz = 1;
       /* Fall through ... */
    case 0xA1: /* MOV Ov,eAX */
-      d32 = getUDisp32(delta); delta += 4;
+      /* The literal address has the address size of the instruction. */
+      d32 = getUDisp(current_sz_addr, delta); delta += current_sz_addr;
       ty = szToITy(sz);
       addr = newTemp(Ity_I32);
       assign( addr, handleSegOverride(sorb, mkU32(d32)) );
@@ -14396,7 +14397,8 @@ DisResult disInstr_X86_WRK (
       sz = 1;
       /* Fall through ... */
    case 0xA3: /* MOV eAX,Ov */
-      d32 = getUDisp32(delta); delta += 4;
+      /* The literal address has the address size of the instruction. */
+      d32 = getUDisp(current_sz_addr, delta); delta += current_sz_addr;
       ty = szToITy(sz);
       addr = newTemp(Ity_I32);
       assign( addr, handleSegOverride(sorb, mkU32(d32)) );
