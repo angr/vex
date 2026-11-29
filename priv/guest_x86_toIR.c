@@ -1524,19 +1524,19 @@ IRExpr* handleSegOverride ( UChar sorb, IRExpr* virtual )
    The computed address is stored in a new tempreg, and the
    identity of the tempreg is returned.  */
 
-static IRTemp disAMode_copy2tmp ( IRExpr* addr )
+static IRTemp disAMode_copy2tmp ( IRExpr* addr32 )
 {
    IRTemp tmp = newTemp(Ity_I32);
-   IRTemp halfsize_tmp = IRTemp_INVALID;
-
-   if (current_sz_addr == 4) {
-      assign( tmp, addr );
-   } else {
-      halfsize_tmp = newTemp(Ity_I16);
-      assign(halfsize_tmp, addr);
-      assign(tmp, unop(Iop_16Uto32, mkexpr(halfsize_tmp)));
-   }
+   assign( tmp, addr32 );
    return tmp;
+}
+
+/* A 16-bit effective address wraps at 64K before the segment base is
+   added, so it is widened before the segment override is applied. */
+static IRTemp disAMode16_copy2tmp ( UChar sorb, IRExpr* ea16 )
+{
+   return disAMode_copy2tmp(
+             handleSegOverride(sorb, unop(Iop_16Uto32, ea16)));
 }
 
 static 
@@ -1794,8 +1794,7 @@ IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
       case 0x04: case 0x05: case 0x07:
          { UChar rm = mod_reg_rm;
            *len = 1;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb, getIReg(2,rm)));
+           return disAMode16_copy2tmp(sorb, getIReg(2,rm));
          }
 
       case 0x08: case 0x09: case 0x0a: case 0x0b:
@@ -1807,9 +1806,8 @@ IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
            UInt  d  = getSDisp8(delta);
            DIS(buf, "%s%d(%s)", sorbTxt(sorb), (Int)d, nameIReg(2,rm));
            *len = 2;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb,
-                     binop(Iop_Add16,getIReg(2,rm),mkU16(d))));
+           return disAMode16_copy2tmp(sorb,
+                     binop(Iop_Add16,getIReg(2,rm),mkU16(d)));
          }
 
       case 0x14: case 0x15: case 0x16: case 0x17:
@@ -1817,9 +1815,8 @@ IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
            UInt  d  = getUDisp16(delta);
            DIS(buf, "%s0x%x(%s)", sorbTxt(sorb), (Int)d, nameIReg(2,rm));
            *len = 3;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb,
-                     binop(Iop_Add16,getIReg(2,rm),mkU16(d))));
+           return disAMode16_copy2tmp(sorb,
+                     binop(Iop_Add16,getIReg(2,rm),mkU16(d)));
          }
 
       /* This shouldn't happen. */
@@ -1831,8 +1828,7 @@ IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
          { UInt d = getUDisp16(delta);
            *len = 3;
            DIS(buf, "%s(0x%x)", sorbTxt(sorb), d);
-           return disAMode_copy2tmp(
-                     handleSegOverride(sorb, mkU16(d)));
+           return disAMode16_copy2tmp(sorb, mkU16(d));
          }
 
 
