@@ -1524,19 +1524,19 @@ IRExpr* handleSegOverride ( UChar sorb, IRExpr* virtual )
    The computed address is stored in a new tempreg, and the
    identity of the tempreg is returned.  */
 
-static IRTemp disAMode_copy2tmp ( IRExpr* addr )
+static IRTemp disAMode_copy2tmp ( IRExpr* addr32 )
 {
    IRTemp tmp = newTemp(Ity_I32);
-   IRTemp halfsize_tmp = IRTemp_INVALID;
-
-   if (current_sz_addr == 4) {
-      assign( tmp, addr );
-   } else {
-      halfsize_tmp = newTemp(Ity_I16);
-      assign(halfsize_tmp, addr);
-      assign(tmp, unop(Iop_16Uto32, mkexpr(halfsize_tmp)));
-   }
+   assign( tmp, addr32 );
    return tmp;
+}
+
+/* A 16-bit effective address wraps at 64K before the segment base is
+   added, so it is widened before the segment override is applied. */
+static IRTemp disAMode16_copy2tmp ( UChar sorb, IRExpr* ea16 )
+{
+   return disAMode_copy2tmp(
+             handleSegOverride(sorb, unop(Iop_16Uto32, ea16)));
 }
 
 static 
@@ -1770,9 +1770,29 @@ IRTemp disAMode32 ( Int* len, UChar sorb, Int delta, HChar* buf )
    }
 }
 
+/* The sum of the base and index registers that the r/m field of a 16-bit
+   address mode selects.  Not for r/m 6 with mod 0, which is a disp16. */
+static IRExpr* disAMode16_regs ( UChar rm, const HChar** txt )
+{
+   static const HChar* names[8]
+      = { "%bx,%si", "%bx,%di", "%bp,%si", "%bp,%di",
+          "%si", "%di", "%bp", "%bx" };
+   static const UChar base[8]
+      = { R_EBX, R_EBX, R_EBP, R_EBP, R_ESI, R_EDI, R_EBP, R_EBX };
+   static const UChar index[4]
+      = { R_ESI, R_EDI, R_ESI, R_EDI };
+
+   vassert(rm < 8);
+   *txt = names[rm];
+   if (rm < 4)
+      return binop(Iop_Add16, getIReg(2,base[rm]), getIReg(2,index[rm]));
+   return getIReg(2,base[rm]);
+}
+
 static
 IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
 {
+   const HChar* regs_txt = NULL;
    UChar mod_reg_rm = getIByte(delta);
    delta++;
 
@@ -1787,54 +1807,51 @@ IRTemp disAMode16 ( Int* len, UChar sorb, Int delta, HChar* buf )
    mod_reg_rm &= 0x1F;                      /* is now 000XXYYY */
    switch (mod_reg_rm) {
 
+      /* (%bx,%si) .. (%bx), not including r/m 6. */
       case 0x00: case 0x01: case 0x02: case 0x03:
-         vpanic("TODO disAMode16 1");
-         break;
-
-      case 0x04: case 0x05: case 0x07:
-         { UChar rm = mod_reg_rm;
+      case 0x04: case 0x05: /* ! 06 */ case 0x07:
+         { IRExpr* regs = disAMode16_regs(mod_reg_rm, &regs_txt);
+           DIS(buf, "%s(%s)", sorbTxt(sorb), regs_txt);
            *len = 1;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb, getIReg(2,rm)));
+           return disAMode16_copy2tmp(sorb, regs);
          }
 
-      case 0x08: case 0x09: case 0x0a: case 0x0b:
-         vpanic("TODO disAMode16 2");
-         break;
-
+      /* d8(%bx,%si) .. d8(%bx) */
+      case 0x08: case 0x09: case 0x0A: case 0x0B:
       case 0x0C: case 0x0D: case 0x0E: case 0x0F:
-         { UChar rm = toUChar(mod_reg_rm & 7);
-           UInt  d  = getSDisp8(delta);
-           DIS(buf, "%s%d(%s)", sorbTxt(sorb), (Int)d, nameIReg(2,rm));
+         { IRExpr* regs = disAMode16_regs(mod_reg_rm & 7, &regs_txt);
+           UInt    d    = getSDisp8(delta);
+           DIS(buf, "%s%d(%s)", sorbTxt(sorb), (Int)d, regs_txt);
            *len = 2;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb,
-                     binop(Iop_Add16,getIReg(2,rm),mkU16(d))));
+           return disAMode16_copy2tmp(sorb,
+                     binop(Iop_Add16,regs,mkU16(d & 0xFFFF)));
          }
 
+      /* d16(%bx,%si) .. d16(%bx) */
+      case 0x10: case 0x11: case 0x12: case 0x13:
       case 0x14: case 0x15: case 0x16: case 0x17:
-         { UChar rm = toUChar(mod_reg_rm & 7);
-           UInt  d  = getUDisp16(delta);
-           DIS(buf, "%s0x%x(%s)", sorbTxt(sorb), (Int)d, nameIReg(2,rm));
+         { IRExpr* regs = disAMode16_regs(mod_reg_rm & 7, &regs_txt);
+           UInt    d    = getUDisp16(delta);
+           DIS(buf, "%s0x%x(%s)", sorbTxt(sorb), d, regs_txt);
            *len = 3;
-           return disAMode_copy2tmp(
-                  handleSegOverride(sorb,
-                     binop(Iop_Add16,getIReg(2,rm),mkU16(d))));
+           return disAMode16_copy2tmp(sorb,
+                     binop(Iop_Add16,regs,mkU16(d)));
          }
 
-      /* This shouldn't happen. */
+      /* a register, %ax .. %di.  This shouldn't happen. */
       case 0x18: case 0x19: case 0x1A: case 0x1B:
       case 0x1C: case 0x1D: case 0x1E: case 0x1F:
          vpanic("disAMode(x86): not an addr!");
 
+      /* a 16-bit literal address
+         --> MOV d16, tmp
+      */
       case 0x06:
          { UInt d = getUDisp16(delta);
            *len = 3;
            DIS(buf, "%s(0x%x)", sorbTxt(sorb), d);
-           return disAMode_copy2tmp(
-                     handleSegOverride(sorb, mkU16(d)));
+           return disAMode16_copy2tmp(sorb, mkU16(d));
          }
-
 
       default:
          vpanic("disAMode(x86)");
@@ -1922,18 +1939,29 @@ static UInt lengthAMode16 ( Int delta )
    mod_reg_rm &= 0x1F;               /* is now 000XXYYY */
    switch (mod_reg_rm) {
 
-      case 0x04: case 0x05: case 0x07:
+      /* (%bx,%si) .. (%bx), not including r/m 6. */
+      case 0x00: case 0x01: case 0x02: case 0x03:
+      case 0x04: case 0x05: /* ! 06 */ case 0x07:
+         return 1;
+
+      /* d8(%bx,%si) .. d8(%bx) */
+      case 0x08: case 0x09: case 0x0A: case 0x0B:
+      case 0x0C: case 0x0D: case 0x0E: case 0x0F:
+         return 2;
+
+      /* d16(%bx,%si) .. d16(%bx) */
+      case 0x10: case 0x11: case 0x12: case 0x13:
+      case 0x14: case 0x15: case 0x16: case 0x17:
+         return 3;
+
+      /* a register, %ax .. %di.  (Not an addr, but still handled.) */
       case 0x18: case 0x19: case 0x1A: case 0x1B:
       case 0x1C: case 0x1D: case 0x1E: case 0x1F:
          return 1;
-      case 0x00: case 0x01: case 0x02: case 0x03: case 0x06:
-         return 2;
-      case 0x08: case 0x09: case 0x0a: case 0x0b:
-      case 0x0c: case 0x0d: case 0x0e: case 0x0f:
-      case 0x14: case 0x15: case 0x16: case 0x17:
-         return 3;
-      case 0x10: case 0x11: case 0x12: case 0x13:
-         return 4;
+
+      /* a 16-bit literal address. */
+      case 0x06: return 3;
+
       default:
          vpanic("lengthAMode16");
          return 0; /*notreached*/
@@ -1942,7 +1970,7 @@ static UInt lengthAMode16 ( Int delta )
 
 static UInt lengthAMode ( Int delta )
 {
-   if (protected_mode) {
+   if (current_sz_addr == 4) {
       return lengthAMode32(delta);
    } else {
       return lengthAMode16(delta);
@@ -14355,7 +14383,8 @@ DisResult disInstr_X86_WRK (
       sz = 1;
       /* Fall through ... */
    case 0xA1: /* MOV Ov,eAX */
-      d32 = getUDisp32(delta); delta += 4;
+      /* The literal address has the address size of the instruction. */
+      d32 = getUDisp(current_sz_addr, delta); delta += current_sz_addr;
       ty = szToITy(sz);
       addr = newTemp(Ity_I32);
       assign( addr, handleSegOverride(sorb, mkU32(d32)) );
@@ -14368,7 +14397,8 @@ DisResult disInstr_X86_WRK (
       sz = 1;
       /* Fall through ... */
    case 0xA3: /* MOV eAX,Ov */
-      d32 = getUDisp32(delta); delta += 4;
+      /* The literal address has the address size of the instruction. */
+      d32 = getUDisp(current_sz_addr, delta); delta += current_sz_addr;
       ty = szToITy(sz);
       addr = newTemp(Ity_I32);
       assign( addr, handleSegOverride(sorb, mkU32(d32)) );
