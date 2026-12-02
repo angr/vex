@@ -13827,6 +13827,7 @@ DisResult disInstr_X86_WRK (
    /* We get here if the current insn isn't SSE, or this CPU doesn't
       support SSE. */
 
+  decode_primary_opcode:
    switch (opc) {
 
    /* ------------------------ Control flow --------------- */
@@ -15067,6 +15068,11 @@ DisResult disInstr_X86_WRK (
          DIP("repne jmp 0x%x\n", d32);
          break;
 
+      case 0x9C:           /* REPNE PUSHF: the prefix has no effect.
+                              Obfuscators emit it as junk. */
+         opc = abyte;
+         goto decode_primary_opcode;
+
       default:
          goto decode_failure;
       }
@@ -15142,6 +15148,11 @@ DisResult disInstr_X86_WRK (
          dis_ret(&dres, 0);
          DIP("rep ret\n");
          break;
+
+      case 0x9C:           /* REP PUSHF: the prefix has no effect.
+                              Obfuscators emit it as junk. */
+         opc = abyte;
+         goto decode_primary_opcode;
 
       default:
          goto decode_failure;

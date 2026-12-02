@@ -20785,7 +20785,7 @@ Long dis_ESC_NONE (
          mode.  So sz==4 actually means sz==8. */
       /* 24 July 06: has also been seen with a redundant REX prefix,
          so must also allow sz==8. */
-      if (haveF2orF3(pfx)) goto decode_failure;
+      /* F2/F3 have no effect on PUSHF.  Obfuscators emit them as junk. */
       vassert(sz == 2 || sz == 4 || sz == 8);
       if (sz == 4) sz = 8;
       if (sz != 8) goto decode_failure; // until we know a sz==2 test case exists
