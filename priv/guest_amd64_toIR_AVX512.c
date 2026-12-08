@@ -633,6 +633,44 @@ static IRTemp m_RotateLeft64(IRTemp src, IRTemp rotate, UChar unused) {
    return res;
 }
 
+// Rotation of every lane of a V128 or V256 by imm8, using vector shifts.
+// The first operand of the OR is the shift in the direction of the rotation.
+static IRTemp math_RotateImm(IRTemp src, UChar imm8, UInt width, Bool right) {
+   IRType ty = typeOfIRTemp(irsb->tyenv, src);
+   Bool is256 = ty == Ity_V256;
+   vassert(is256 || ty == Ity_V128);
+   UInt shr_n = imm8 & (width - 1);
+   if (shr_n == 0)
+      return src;
+   if (!right)
+      shr_n = width - shr_n;
+   IROp shr, shl;
+   if (width == 32) {
+      shr = is256 ? Iop_ShrN32x8 : Iop_ShrN32x4;
+      shl = is256 ? Iop_ShlN32x8 : Iop_ShlN32x4;
+   } else {
+      shr = is256 ? Iop_ShrN64x4 : Iop_ShrN64x2;
+      shl = is256 ? Iop_ShlN64x4 : Iop_ShlN64x2;
+   }
+   IRExpr* sr = binop(shr, mkexpr(src), mkU8(shr_n));
+   IRExpr* sl = binop(shl, mkexpr(src), mkU8(width - shr_n));
+   IRTemp res = newTemp(ty);
+   assign( res, binop(is256 ? Iop_OrV256 : Iop_OrV128, right ? sr : sl, right ? sl : sr) );
+   return res;
+}
+static IRTemp m_RotateRightImm32(IRTemp src, IRTemp unused, UChar imm8) {
+   return math_RotateImm(src, imm8, 32, True);
+}
+static IRTemp m_RotateLeftImm32(IRTemp src, IRTemp unused, UChar imm8) {
+   return math_RotateImm(src, imm8, 32, False);
+}
+static IRTemp m_RotateRightImm64(IRTemp src, IRTemp unused, UChar imm8) {
+   return math_RotateImm(src, imm8, 64, True);
+}
+static IRTemp m_RotateLeftImm64(IRTemp src, IRTemp unused, UChar imm8) {
+   return math_RotateImm(src, imm8, 64, False);
+}
+
 static IRTemp m_PMULDQ (IRTemp src1, IRTemp src2, UChar unused) {
    return math_PMULDQ_128(src1, src2);
 }
