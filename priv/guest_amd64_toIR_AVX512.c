@@ -3561,11 +3561,17 @@ Long dis__EVEX( const VexAbiInfo* vbi, Prefix pfx, Long delta ) {
 
    if (INS_ARR[ins_id].src_w!= WIG) { // match width
       while (ins_id < N_INS_ARR &&
-            (INS_ARR[ins_id].opcode == opcode) && (INS_ARR[ins_id].src_w != WIG) &&
-            (INS_ARR[ins_id].src_w != width )) {
+            INS_ARR[ins_id].opcode == opcode &&
+            INS_ARR[ins_id].pfx == prefix &&
+            INS_ARR[ins_id].esc == esc &&
+            INS_ARR[ins_id].src_w != WIG &&
+            INS_ARR[ins_id].src_w != width) {
          ins_id++;
       }
-      if (ins_id >= N_INS_ARR || INS_ARR[ins_id].opcode != opcode) {
+      if (ins_id >= N_INS_ARR ||
+            INS_ARR[ins_id].opcode != opcode ||
+            INS_ARR[ins_id].pfx != prefix ||
+            INS_ARR[ins_id].esc != esc) {
          evex = 0;
          return deltaIN;
       }
@@ -3575,41 +3581,69 @@ Long dis__EVEX( const VexAbiInfo* vbi, Prefix pfx, Long delta ) {
 
 
    // Find matching "/2" or "/4" specifier, if it exists
+   Bool have_slash = False;
    if (INS_ARR[ins_id].misc != NULL) {
       if ((char)INS_ARR[ins_id].misc[0] == '/') {
-         while (ins_id < N_INS_ARR && INS_ARR[ins_id].misc != NULL &&
+         have_slash = True;
+         while (ins_id < N_INS_ARR &&
+               INS_ARR[ins_id].opcode == opcode &&
+               INS_ARR[ins_id].pfx == prefix &&
+               INS_ARR[ins_id].esc == esc &&
+               (INS_ARR[ins_id].src_w == WIG || INS_ARR[ins_id].src_w == width) &&
+               INS_ARR[ins_id].misc != NULL &&
+               (char)INS_ARR[ins_id].misc[0] == '/' &&
                (char)INS_ARR[ins_id].misc[1] != gregLO3ofRM(modrm) + '0') {
             ins_id++;
          }
-         if (ins_id >= N_INS_ARR || INS_ARR[ins_id].misc == NULL) {
+         if (ins_id >= N_INS_ARR ||
+               INS_ARR[ins_id].opcode != opcode ||
+               INS_ARR[ins_id].pfx != prefix ||
+               INS_ARR[ins_id].esc != esc ||
+               (INS_ARR[ins_id].src_w != WIG && INS_ARR[ins_id].src_w != width) ||
+               INS_ARR[ins_id].misc == NULL ||
+               (char)INS_ARR[ins_id].misc[0] != '/' ||
+               (char)INS_ARR[ins_id].misc[1] != gregLO3ofRM(modrm) + '0') {
             evex = 0;
             return deltaIN;
          }
       }
    }
 
-   if (INS_ARR[ins_id].misc != "noVL") {
-      Int first_arg = 1;
-      if ((INS_ARR[ins_id].args[1] == INS_ARR[ins_id].args[0]) //  the 1st src is dst
-            || (INS_ARR[ins_id].args[1] == _rmode)) // the 1st source is rounding mode
-         first_arg = 2;
+   if (INS_ARR[ins_id].misc == NULL || !vex_streq(INS_ARR[ins_id].misc, "noVL")) {
       Int vl = getEVexL();
       if ( epartIsReg(modrm) && (getEvexb())) {
          // VL means rmode, actual length is 512 or serial
          vl = 2;
       }
-      while (( vl != IRTypeVL(INS_ARR[ins_id].arg_type[0])) &&
-            (vl != IRTypeVL(INS_ARR[ins_id].arg_type[first_arg]) )) { // match dst or src1 length
+      while (ins_id < N_INS_ARR &&
+            INS_ARR[ins_id].opcode == opcode &&
+            INS_ARR[ins_id].pfx == prefix &&
+            INS_ARR[ins_id].esc == esc &&
+            (INS_ARR[ins_id].src_w == WIG || INS_ARR[ins_id].src_w == width) &&
+            (!have_slash || (INS_ARR[ins_id].misc != NULL &&
+                             (char)INS_ARR[ins_id].misc[0] == '/' &&
+                             (char)INS_ARR[ins_id].misc[1] == gregLO3ofRM(modrm) + '0'))) {
+         Int first_arg = 1;
+         if ((INS_ARR[ins_id].args[1] == INS_ARR[ins_id].args[0]) //  the 1st src is dst
+               || (INS_ARR[ins_id].args[1] == _rmode)) // the 1st source is rounding mode
+            first_arg = 2;
+         if (vl == IRTypeVL(INS_ARR[ins_id].arg_type[0]) ||
+               vl == IRTypeVL(INS_ARR[ins_id].arg_type[first_arg])) {
+            break;
+         }
          ins_id++;
       }
-   }
-
-   if (INS_ARR[ins_id].opcode != opcode ||
-         INS_ARR[ins_id].pfx  != prefix ||
-         INS_ARR[ins_id].esc  != esc    ) {
-      vex_printf("id %u - pfx %s esc %s w %u, opcode 0x%x, g %d\n",
-            ins_id, get_pfx_name(prefix), get_esc_name(esc), width, opcode, gregLO3ofRM(modrm));
-      vpanic("width, length or /N not implemented");
+      if (ins_id >= N_INS_ARR ||
+            INS_ARR[ins_id].opcode != opcode ||
+            INS_ARR[ins_id].pfx != prefix ||
+            INS_ARR[ins_id].esc != esc ||
+            (INS_ARR[ins_id].src_w != WIG && INS_ARR[ins_id].src_w != width) ||
+            (have_slash && (INS_ARR[ins_id].misc == NULL ||
+                            (char)INS_ARR[ins_id].misc[0] != '/' ||
+                            (char)INS_ARR[ins_id].misc[1] != gregLO3ofRM(modrm) + '0'))) {
+         evex = 0;
+         return deltaIN;
+      }
    }
 
    IROp irop = (IROp)INS_ARR[ins_id].irop;
