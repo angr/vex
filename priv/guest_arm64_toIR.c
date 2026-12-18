@@ -2037,6 +2037,13 @@ void setFlags_LOGIC ( Bool is64, IRTemp res )
    setFlags_D1_D2_ND(cc_op, res64, z64, z64);
 }
 
+/* Extract one of the packed NZCV bits as a 64-bit zero or one. */
+static IRExpr* nzcvBit ( IRTemp nzcv, UInt shift )
+{
+   return binop(Iop_And64, binop(Iop_Shr64, mkexpr(nzcv), mkU8(shift)),
+                mkU64(1));
+}
+
 /* Build IR to set the flags thunk to a given NZCV value.  NZCV is
    located in bits 31:28 of the supplied value. */
 static
@@ -7883,6 +7890,44 @@ Bool dis_ARM64_branch_etc(/*MB_OUT*/DisResult* dres, UInt insn,
          putIReg64orZR(tt, res);
          DIP("mrs %s, fpsr\n", nameIReg64orZR(tt));
       }
+      return True;
+   }
+   /* CFINV (FlagM), XAFLAG and AXFLAG (FlagM2). */
+   if (insn == 0xD500401F || insn == 0xD500403F || insn == 0xD500405F) {
+      IRTemp old = newTemp(Ity_I64);
+      IRTemp res = newTemp(Ity_I64);
+      assign(old, mk_arm64g_calculate_flags_nzcv());
+      if (insn == 0xD500401F) {
+         assign(res, binop(Iop_Xor64, mkexpr(old), mkU64(ARM64G_CC_MASK_C)));
+         DIP("cfinv\n");
+      } else {
+         IRExpr* z = nzcvBit(old, ARM64G_CC_SHIFT_Z);
+         IRExpr* c = nzcvBit(old, ARM64G_CC_SHIFT_C);
+         IRExpr *newN, *newZ, *newC, *newV;
+         if (insn == 0xD500403F) {
+            /* External to Arm: N = !(C|Z), Z = Z&C, C = C|Z, V = !C&Z. */
+            newC = binop(Iop_Or64, c, z);
+            newN = binop(Iop_Xor64, newC, mkU64(1));
+            newZ = binop(Iop_And64, z, c);
+            newV = binop(Iop_And64, binop(Iop_Xor64, c, mkU64(1)), z);
+            DIP("xaflag\n");
+         } else {
+            /* Arm to external: N = V = 0, Z = Z|V, C = C&!V. */
+            IRExpr* v = nzcvBit(old, ARM64G_CC_SHIFT_V);
+            newN = newV = mkU64(0);
+            newZ = binop(Iop_Or64, z, v);
+            newC = binop(Iop_And64, c, binop(Iop_Xor64, v, mkU64(1)));
+            DIP("axflag\n");
+         }
+         IRExpr* nz = binop(Iop_Or64,
+                            binop(Iop_Shl64, newN, mkU8(ARM64G_CC_SHIFT_N)),
+                            binop(Iop_Shl64, newZ, mkU8(ARM64G_CC_SHIFT_Z)));
+         IRExpr* cv = binop(Iop_Or64,
+                            binop(Iop_Shl64, newC, mkU8(ARM64G_CC_SHIFT_C)),
+                            binop(Iop_Shl64, newV, mkU8(ARM64G_CC_SHIFT_V)));
+         assign(res, binop(Iop_Or64, nz, cv));
+      }
+      setFlags_COPY(res);
       return True;
    }
    /* ---- Cases for NZCV ----
