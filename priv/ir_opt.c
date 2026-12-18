@@ -3876,10 +3876,12 @@ static void addUses_Stmt ( Bool* set, const IRStmt* st )
    with always-taken conditions and notes the location of the earliest
    one in the block.  If any such are found, a second pass copies the
    exit destination and jump kind to the bb-end.  Then, the exit and
-   all statements following it are turned into no-ops.
+   all statements following it are turned into no-ops.  This call does
+   not delete the temps that only those statements used, so the function
+   returns True in that case.
 */
 
-/* notstatic */ void do_deadcode_BB ( IRSB* bb )
+/* notstatic */ Bool do_deadcode_BB ( IRSB* bb )
 {
    Int     i, i_unconditional_exit;
    Int     n_tmps = bb->tyenv->types_used;
@@ -3944,7 +3946,9 @@ static void addUses_Stmt ( Bool* set, const IRStmt* st )
          = bb->stmts[i_unconditional_exit]->Ist.Exit.offsIP;
       for (i = i_unconditional_exit; i < bb->stmts_used; i++)
          bb->stmts[i] = IRStmt_NoOp();
+      return True;
    }
+   return False;
 }
 
 
@@ -7215,14 +7219,20 @@ IRSB* cheap_transformations (
       ppIRSB(bb);
    }
 
-   do_deadcode_BB ( bb );
+   Bool cut = do_deadcode_BB ( bb );
    if (iropt_verbose) {
       vex_printf("\n========= DEAD\n\n" );
       ppIRSB(bb);
    }
 
-   bb = spec_helpers_BB ( bb, specHelper );
-   do_deadcode_BB ( bb );
+   /* A second dead code pass only finds more dead code when the first
+      pass cut the block or when spec_helpers_BB replaced a call.
+      spec_helpers_BB returns a new block in that case. */
+   IRSB* bb2 = spec_helpers_BB ( bb, specHelper );
+   if (cut || bb2 != bb) {
+      bb = bb2;
+      do_deadcode_BB ( bb );
+   }
    if (iropt_verbose) {
       vex_printf("\n========= SPECd \n\n" );
       ppIRSB(bb);
