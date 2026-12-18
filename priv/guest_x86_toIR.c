@@ -15823,9 +15823,9 @@ DisResult disInstr_X86_WRK (
          break;
 
       case 0xB7: /* MOVZXw Ew,Gv */
-         if (sz != 4)
+         if (sz != 4 && /* accept movzww, as for movsww below */sz != 2)
             goto decode_failure;
-         delta = dis_movx_E_G ( sorb, delta, 2, 4, False );
+         delta = dis_movx_E_G ( sorb, delta, 2, sz, False );
          break;
 
       case 0xBE: /* MOVSXb Eb,Gv */
