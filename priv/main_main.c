@@ -712,8 +712,11 @@ IRSB* LibVEX_FrontEnd ( /*MOD*/ VexTranslateArgs* vta,
    }
 
    /* Sanity check the initial IR. */
+   /* PYVEX: we do not sanity check the initial IR. */
+#ifndef PYVEX
    sanityCheckIRSB( irsb, "initial IR", 
                     False/*can be non-flat*/, guest_word_type );
+#endif
 
    vexAllocSanityCheck();
 

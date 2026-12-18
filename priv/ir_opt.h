@@ -55,9 +55,11 @@ IRSB* do_iropt_BB (
 extern
 IRSB* cprop_BB ( IRSB* );
 
-/* Do a dead-code removal pass.  bb is destructively modified. */
+/* Do a dead-code removal pass.  bb is destructively modified.  Returns
+   True iff the pass cut the block at an always-taken exit; only then can
+   a second pass find more dead code. */
 extern
-void do_deadcode_BB ( IRSB* bb );
+Bool do_deadcode_BB ( IRSB* bb );
 
 /* The tree-builder.  Make (approximately) maximal safe trees.  bb is
    destructively modified.  Returns (unrelatedly, but useful later on)
