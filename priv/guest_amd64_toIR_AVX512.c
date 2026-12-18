@@ -423,11 +423,10 @@ IRExpr* mkV256 ( UInt val ) {
    return IRExpr_Const(IRConst_V256(val));
 }
 
-static IRExpr* get_evex_roundingmode (void) {
-   if (getEvexb())
-      return mkU32(getEVexL() + 0x08);
-   else
-      return get_sse_roundingmode();
+static IRExpr* get_evex_roundingmode (UChar modrm) {
+   if (epartIsReg(modrm) && getEvexb())
+      return mkU32(getEVexL());
+   return get_sse_roundingmode();
 }
 
 IRExpr* getZMMReg ( UInt zmmreg ) {
@@ -2283,7 +2282,7 @@ static Long Get_Instr_Args(
       }
 
       if (op_code == _rmode) {
-         assign(arg[i], get_evex_roundingmode());
+         assign(arg[i], get_evex_roundingmode(modrm));
          DIP("rmode");
          continue;
       }
@@ -2520,7 +2519,7 @@ static Long dis_FMA_512 ( const VexAbiInfo* vbi, Prefix pfx, Long delta, Int ins
          expr_s[i][0] = unop(reinterprI2F, unop(get_lowest, mkexpr(arg[i])));
       if (negateZodd)
          expr_s[3][0] = unop(negate, expr_s[3][0]);
-      expr_s[0][0] = IRExpr_Qop(mult_add, get_evex_roundingmode(), expr_s[1][0], expr_s[2][0], expr_s[3][0]);
+      expr_s[0][0] = IRExpr_Qop(mult_add, get_evex_roundingmode(modrm), expr_s[1][0], expr_s[2][0], expr_s[3][0]);
       if (negateRes)
          expr_s[0][0] = unop(negate, expr_s[0][0]);
       assign(unmasked, binop(merge_lowest, mkexpr(arg[0]), unop(reinterprF2I, expr_s[0][0])));
@@ -2541,7 +2540,7 @@ static Long dis_FMA_512 ( const VexAbiInfo* vbi, Prefix pfx, Long delta, Int ins
       for (Int j = 0; j < element_count; j++) {
          if ((j & 1) ? negateZodd : negateZeven)
             expr_s[3][j] = unop(negate, expr_s[3][j]);
-         expr_s[0][j] = IRExpr_Qop(mult_add, get_evex_roundingmode(), expr_s[1][j], expr_s[2][j], expr_s[3][j]);
+         expr_s[0][j] = IRExpr_Qop(mult_add, get_evex_roundingmode(modrm), expr_s[1][j], expr_s[2][j], expr_s[3][j]);
          if (negateRes)
             expr_s[0][j] = unop(negate, expr_s[0][j]);
          res[j] = newTemp(original_type);
@@ -3448,6 +3447,9 @@ static Long ParseEVEX (Prefix* pfx, Escape* esc, const Long deltaIn)
    delta += 3;
    DIP("62 %02x %02x %02x\t", evex1, evex2, evex3);
 
+   if ((evex1 & 0x0C) != 0 || (evex2 & 0x04) == 0)
+      return -1;
+
    /* Snarf contents of byte 1 */
 
    /* ! These four are stored in reverse despite the documentation claiming otherwise ! */
@@ -3615,6 +3617,11 @@ Long dis__EVEX( const VexAbiInfo* vbi, Prefix pfx, Long delta ) {
    IROp irop = (IROp)INS_ARR[ins_id].irop;
    setTupleType( INS_ARR[ins_id].type );
    setDstW( INS_ARR[ins_id].dst_w );
+   if (!epartIsReg(modrm) && getEvexb()
+         && getTupleType() != FullVector && getTupleType() != HalfVector) {
+      evex = 0;
+      return deltaIN;
+   }
    if (INS_ARR[ins_id].mask == MASK_MERGE)
       setZeroMode( False );
    if (INS_ARR[ins_id].mask == MASK_ZERO)
