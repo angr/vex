@@ -7397,7 +7397,10 @@ IRSB* do_iropt_BB(
    if (guest_arch == VexArchPPC64) {
       bb0 = flatten_BB(bb0); // Kludge!
    } else {
+      /* PYVEX: we do not check the flatness of the initial IR. */
+#ifndef PYVEX
       vassert(isFlatIRSB(bb0)); // How it Really Should Be (tm).
+#endif
    }
 
    /* If at level 0, stop now. */
