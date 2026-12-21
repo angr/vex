@@ -3371,96 +3371,132 @@ void dis_string_op_increment(Int sz, IRTemp t_inc)
 }
 
 static
-void dis_string_op( void (*dis_OP)( Int, IRTemp ), 
+IRTemp dis_string_get_addr ( Int reg, UChar sorb, /*OUT*/IRTemp* treg_out )
+{
+   if (current_sz_addr == 4) {
+      IRTemp treg = newTemp(Ity_I32);
+      assign( treg, getIReg(4, reg) );
+      *treg_out = treg;
+      if (sorb == 0)
+         return treg;
+      {
+         IRTemp addr = newTemp(Ity_I32);
+         assign( addr, handleSegOverride(sorb, mkexpr(treg)) );
+         return addr;
+      }
+   } else {
+      IRTemp treg = newTemp(Ity_I16);
+      IRTemp addr = newTemp(Ity_I32);
+      assign( treg, getIReg(2, reg) );
+      *treg_out = treg;
+      assign( addr,
+              handleSegOverride(sorb, unop(Iop_16Uto32, mkexpr(treg))) );
+      return addr;
+   }
+}
+
+static
+void dis_string_advance_reg ( Int reg, IRTemp treg, IRTemp t_inc )
+{
+   if (current_sz_addr == 4) {
+      putIReg( 4, reg, binop(Iop_Add32, mkexpr(treg), mkexpr(t_inc)) );
+   } else {
+      putIReg( 2, reg, binop(Iop_Add16, mkexpr(treg),
+                             unop(Iop_32to16, mkexpr(t_inc))) );
+   }
+}
+
+static
+void dis_string_op( void (*dis_OP)( Int, IRTemp, UChar ),
                     Int sz, const HChar* name, UChar sorb )
 {
    IRTemp t_inc = newTemp(Ity_I32);
-   vassert(sorb == 0); /* hmm.  so what was the point of passing it in? */
    dis_string_op_increment(sz, t_inc);
-   dis_OP( sz, t_inc );
+   dis_OP( sz, t_inc, sorb );
    DIP("%s%c\n", name, nameISize(sz));
 }
 
 static 
-void dis_MOVS ( Int sz, IRTemp t_inc )
+void dis_MOVS ( Int sz, IRTemp t_inc, UChar sorb )
 {
    IRType ty = szToITy(sz);
-   IRTemp td = newTemp(Ity_I32);   /* EDI */
-   IRTemp ts = newTemp(Ity_I32);   /* ESI */
-
-   assign( td, getIReg(4, R_EDI) );
-   assign( ts, getIReg(4, R_ESI) );
+   IRTemp td_reg = IRTemp_INVALID;
+   IRTemp ts_reg = IRTemp_INVALID;
+   IRTemp td = dis_string_get_addr(R_EDI, 0, &td_reg);
+   IRTemp ts = dis_string_get_addr(R_ESI, sorb, &ts_reg);
 
    storeLE( mkexpr(td), loadLE(ty,mkexpr(ts)) );
 
-   putIReg( 4, R_EDI, binop(Iop_Add32, mkexpr(td), mkexpr(t_inc)) );
-   putIReg( 4, R_ESI, binop(Iop_Add32, mkexpr(ts), mkexpr(t_inc)) );
+   dis_string_advance_reg( R_EDI, td_reg, t_inc );
+   dis_string_advance_reg( R_ESI, ts_reg, t_inc );
 }
 
 static 
-void dis_LODS ( Int sz, IRTemp t_inc )
+void dis_LODS ( Int sz, IRTemp t_inc, UChar sorb )
 {
    IRType ty = szToITy(sz);
-   IRTemp ts = newTemp(Ity_I32);   /* ESI */
-
-   assign( ts, getIReg(4, R_ESI) );
+   IRTemp ts_reg = IRTemp_INVALID;
+   IRTemp ts = dis_string_get_addr(R_ESI, sorb, &ts_reg);
 
    putIReg( sz, R_EAX, loadLE(ty, mkexpr(ts)) );
 
-   putIReg( 4, R_ESI, binop(Iop_Add32, mkexpr(ts), mkexpr(t_inc)) );
+   dis_string_advance_reg( R_ESI, ts_reg, t_inc );
 }
 
 static 
-void dis_STOS ( Int sz, IRTemp t_inc )
+void dis_STOS ( Int sz, IRTemp t_inc, UChar sorb )
 {
    IRType ty = szToITy(sz);
    IRTemp ta = newTemp(ty);        /* EAX */
-   IRTemp td = newTemp(Ity_I32);   /* EDI */
+   IRTemp td_reg = IRTemp_INVALID;
+   IRTemp td;
+   (void)sorb;
 
    assign( ta, getIReg(sz, R_EAX) );
-   assign( td, getIReg(4, R_EDI) );
+   td = dis_string_get_addr(R_EDI, 0, &td_reg);
 
    storeLE( mkexpr(td), mkexpr(ta) );
 
-   putIReg( 4, R_EDI, binop(Iop_Add32, mkexpr(td), mkexpr(t_inc)) );
+   dis_string_advance_reg( R_EDI, td_reg, t_inc );
 }
 
 static 
-void dis_CMPS ( Int sz, IRTemp t_inc )
+void dis_CMPS ( Int sz, IRTemp t_inc, UChar sorb )
 {
    IRType ty  = szToITy(sz);
    IRTemp tdv = newTemp(ty);      /* (EDI) */
    IRTemp tsv = newTemp(ty);      /* (ESI) */
-   IRTemp td  = newTemp(Ity_I32); /*  EDI  */
-   IRTemp ts  = newTemp(Ity_I32); /*  ESI  */
-
-   assign( td, getIReg(4, R_EDI) );
-   assign( ts, getIReg(4, R_ESI) );
+   IRTemp td_reg = IRTemp_INVALID;
+   IRTemp ts_reg = IRTemp_INVALID;
+   IRTemp td  = dis_string_get_addr(R_EDI, 0, &td_reg);
+   IRTemp ts  = dis_string_get_addr(R_ESI, sorb, &ts_reg);
 
    assign( tdv, loadLE(ty,mkexpr(td)) );
    assign( tsv, loadLE(ty,mkexpr(ts)) );
 
    setFlags_DEP1_DEP2 ( Iop_Sub8, tsv, tdv, ty );
 
-   putIReg(4, R_EDI, binop(Iop_Add32, mkexpr(td), mkexpr(t_inc)) );
-   putIReg(4, R_ESI, binop(Iop_Add32, mkexpr(ts), mkexpr(t_inc)) );
+   dis_string_advance_reg( R_EDI, td_reg, t_inc );
+   dis_string_advance_reg( R_ESI, ts_reg, t_inc );
 }
 
 static 
-void dis_SCAS ( Int sz, IRTemp t_inc )
+void dis_SCAS ( Int sz, IRTemp t_inc, UChar sorb )
 {
    IRType ty  = szToITy(sz);
    IRTemp ta  = newTemp(ty);       /*  EAX  */
-   IRTemp td  = newTemp(Ity_I32);  /*  EDI  */
+   IRTemp td_reg = IRTemp_INVALID;
+   IRTemp td;
    IRTemp tdv = newTemp(ty);       /* (EDI) */
+   (void)sorb;
 
    assign( ta, getIReg(sz, R_EAX) );
-   assign( td, getIReg(4, R_EDI) );
+   td = dis_string_get_addr(R_EDI, 0, &td_reg);
 
    assign( tdv, loadLE(ty,mkexpr(td)) );
    setFlags_DEP1_DEP2 ( Iop_Sub8, ta, tdv, ty );
 
-   putIReg(4, R_EDI, binop(Iop_Add32, mkexpr(td), mkexpr(t_inc)) );
+   dis_string_advance_reg( R_EDI, td_reg, t_inc );
 }
 
 
@@ -3470,22 +3506,30 @@ void dis_SCAS ( Int sz, IRTemp t_inc )
 static 
 void dis_REP_op ( /*MOD*/DisResult* dres,
                   X86Condcode cond,
-                  void (*dis_OP)(Int, IRTemp),
-                  Int sz, Addr32 eip, Addr32 eip_next, const HChar* name )
+                  void (*dis_OP)(Int, IRTemp, UChar),
+                  Int sz, UChar sorb,
+                  Addr32 eip, Addr32 eip_next, const HChar* name )
 {
    IRTemp t_inc = newTemp(Ity_I32);
-   IRTemp tc    = newTemp(Ity_I32);  /*  ECX  */
 
-   assign( tc, getIReg(4,R_ECX) );
-
-   stmt( IRStmt_Exit( binop(Iop_CmpEQ32,mkexpr(tc),mkU32(0)),
-                      Ijk_Boring,
-                      IRConst_U32(eip_next), OFFB_EIP ) );
-
-   putIReg(4, R_ECX, binop(Iop_Sub32, mkexpr(tc), mkU32(1)) );
+   if (current_sz_addr == 4) {
+      IRTemp tc = newTemp(Ity_I32);  /*  ECX  */
+      assign( tc, getIReg(4,R_ECX) );
+      stmt( IRStmt_Exit( binop(Iop_CmpEQ32,mkexpr(tc),mkU32(0)),
+                         Ijk_Boring,
+                         IRConst_U32(eip_next), OFFB_EIP ) );
+      putIReg(4, R_ECX, binop(Iop_Sub32, mkexpr(tc), mkU32(1)) );
+   } else {
+      IRTemp tc = newTemp(Ity_I16);  /*  CX   */
+      assign( tc, getIReg(2,R_ECX) );
+      stmt( IRStmt_Exit( binop(Iop_CmpEQ16,mkexpr(tc),mkU16(0)),
+                         Ijk_Boring,
+                         IRConst_U32(eip_next), OFFB_EIP ) );
+      putIReg(2, R_ECX, binop(Iop_Sub16, mkexpr(tc), mkU16(1)) );
+   }
 
    dis_string_op_increment(sz, t_inc);
-   dis_OP (sz, t_inc);
+   dis_OP (sz, t_inc, sorb);
 
    if (cond == X86CondAlways) {
       jmp_lit(dres, Ijk_Boring, eip);
@@ -8496,6 +8540,43 @@ static Long dis_xTESTy_128 ( const VexAbiInfo* vbi, UChar sorb, Long delta )
    instructions without LOCK prefixes don't generate translations
    containing an IRCAS.
 */
+/* Consume 0x66, 0x67, and segment-override prefixes that follow a leading
+   0xF2 (REPNE) or 0xF3 (REP/REPE) prefix byte. */
+static
+Bool dis_post_rep_prefixes ( Int* delta_p, Int* n_prefixes_p,
+                             Int* sz_p, UChar* sorb_p, UChar* abyte_p )
+{
+   while (True) {
+      UChar b = getIByte(*delta_p);
+      (*delta_p)++;
+      switch (b) {
+         case 0x66:
+            *sz_p = protected_mode ? 2 : 4;
+            current_sz_data = *sz_p;
+            break;
+         case 0x67:
+            current_sz_addr = protected_mode ? 2 : 4;
+            break;
+         case 0x3E: /* %DS: */
+         case 0x26: /* %ES: */
+         case 0x64: /* %FS: */
+         case 0x65: /* %GS: */
+         case 0x36: /* %SS: */
+         case 0x2E: /* %CS: */
+            if (*sorb_p != 0)
+               return False;
+            *sorb_p = b;
+            break;
+         default:
+            *abyte_p = b;
+            return True;
+      }
+      (*n_prefixes_p)++;
+      if (*n_prefixes_p > 7)
+         return False;
+   }
+}
+
 static
 DisResult disInstr_X86_WRK (
              /*OUT*/Bool* expect_CAS,
@@ -14267,12 +14348,15 @@ DisResult disInstr_X86_WRK (
       break;
     }
 
-   case 0xE3: /* JECXZ (for JCXZ see above) */
-      if (sz != 4) goto decode_failure;
+   case 0xE3: /* JCXZ / JECXZ */
+      if (sz != 4 && sz != 2) goto decode_failure;
       d32 = (((Addr32)guest_EIP_bbstart)+delta+1) + getSDisp8(delta);
+      if (sz == 2) d32 &= 0xFFFF;
       delta ++;
       stmt( IRStmt_Exit(
-               binop(Iop_CmpEQ32, getIReg(4,R_ECX), mkU32(0)),
+               current_sz_addr == 4
+                  ? binop(Iop_CmpEQ32, getIReg(4,R_ECX), mkU32(0))
+                  : binop(Iop_CmpEQ16, getIReg(2,R_ECX), mkU16(0)),
             Ijk_Boring,
             IRConst_U32(d32),
             OFFB_EIP
@@ -14280,28 +14364,32 @@ DisResult disInstr_X86_WRK (
       if (vex_control.strict_block_end) {
          jmp_lit(&dres, Ijk_Boring, ((Addr32)guest_EIP_bbstart)+delta);
       }
-      DIP("jecxz 0x%x\n", d32);
+      DIP("%s 0x%x\n", current_sz_addr == 4 ? "jecxz" : "jcxz", d32);
       break;
 
    case 0xE0: /* LOOPNE disp8: decrement count, jump if count != 0 && ZF==0 */
    case 0xE1: /* LOOPE  disp8: decrement count, jump if count != 0 && ZF==1 */
    case 0xE2: /* LOOP   disp8: decrement count, jump if count != 0 */
-    { /* Again, the docs say this uses ECX/CX as a count depending on
-         the address size override, not the operand one.  Since we
-         don't handle address size overrides, I guess that means
-         ECX. */
+    { /* Uses ECX or CX as count depending on the address-size attribute
+         (current_sz_addr), not the operand-size attribute. */
       IRExpr* zbit  = NULL;
       IRExpr* count = NULL;
       IRExpr* cond  = NULL;
       const HChar* xtra = NULL;
 
-      if (sz != 4) goto decode_failure;
+      if (sz != 4 && sz != 2) goto decode_failure;
       d32 = (((Addr32)guest_EIP_bbstart)+delta+1) + getSDisp8(delta);
+      if (sz == 2) d32 &= 0xFFFF;
       delta++;
-      putIReg(4, R_ECX, binop(Iop_Sub32, getIReg(4,R_ECX), mkU32(1)));
-
-      count = getIReg(4,R_ECX);
-      cond = binop(Iop_CmpNE32, count, mkU32(0));
+      if (current_sz_addr == 4) {
+         putIReg(4, R_ECX, binop(Iop_Sub32, getIReg(4,R_ECX), mkU32(1)));
+         count = getIReg(4,R_ECX);
+         cond = binop(Iop_CmpNE32, count, mkU32(0));
+      } else {
+         putIReg(2, R_ECX, binop(Iop_Sub16, getIReg(2,R_ECX), mkU16(1)));
+         count = getIReg(2,R_ECX);
+         cond = binop(Iop_CmpNE16, count, mkU16(0));
+      }
       switch (opc) {
          case 0xE2: 
             xtra = ""; 
@@ -14357,7 +14445,7 @@ DisResult disInstr_X86_WRK (
       break;
  
    case 0x8D: /* LEA M,Gv */
-      if (sz != 4)
+      if (sz != 4 && sz != 2)
          goto decode_failure;
       modrm = getIByte(delta);
       if (epartIsReg(modrm)) 
@@ -14367,7 +14455,8 @@ DisResult disInstr_X86_WRK (
          zero instead of sorb here. */
       addr = disAMode ( &alen, /*sorb*/ 0, delta, dis_buf );
       delta += alen;
-      putIReg(sz, gregOfRM(modrm), mkexpr(addr));
+      putIReg(sz, gregOfRM(modrm),
+              sz == 2 ? unop(Iop_32to16, mkexpr(addr)) : mkexpr(addr));
       DIP("lea%c %s, %s\n", nameISize(sz), dis_buf, 
                             nameIReg(sz,gregOfRM(modrm)));
       break;
@@ -14911,36 +15000,26 @@ DisResult disInstr_X86_WRK (
 
    case 0xA4: /* MOVS, no REP prefix */
    case 0xA5: 
-      if (sorb != 0)
-         goto decode_failure; /* else dis_string_op asserts */
       dis_string_op( dis_MOVS, ( opc == 0xA4 ? 1 : sz ), "movs", sorb );
       break;
 
   case 0xA6: /* CMPSb, no REP prefix */
   case 0xA7:
-      if (sorb != 0)
-         goto decode_failure; /* else dis_string_op asserts */
       dis_string_op( dis_CMPS, ( opc == 0xA6 ? 1 : sz ), "cmps", sorb );
       break;
 
    case 0xAA: /* STOS, no REP prefix */
    case 0xAB:
-      if (sorb != 0)
-         goto decode_failure; /* else dis_string_op asserts */
       dis_string_op( dis_STOS, ( opc == 0xAA ? 1 : sz ), "stos", sorb );
       break;
 
    case 0xAC: /* LODS, no REP prefix */
    case 0xAD:
-      if (sorb != 0)
-         goto decode_failure; /* else dis_string_op asserts */
       dis_string_op( dis_LODS, ( opc == 0xAC ? 1 : sz ), "lods", sorb );
       break;
 
    case 0xAE: /* SCAS, no REP prefix */
    case 0xAF:
-      if (sorb != 0) 
-         goto decode_failure; /* else dis_string_op asserts */
       dis_string_op( dis_SCAS, ( opc == 0xAE ? 1 : sz ), "scas", sorb );
       break;
 
@@ -15004,35 +15083,35 @@ DisResult disInstr_X86_WRK (
    /* REPNE prefix insn */
    case 0xF2: { 
       Addr32 eip_orig = guest_EIP_bbstart + delta_start;
-      if (sorb != 0) goto decode_failure;
-      abyte = getIByte(delta); delta++;
-
-      if (abyte == 0x66) { sz = 2; abyte = getIByte(delta); delta++; }
+      if (!dis_post_rep_prefixes(&delta, &n_prefixes, &sz, &sorb, &abyte))
+         goto decode_failure;
+      if (sorb != 0 && !(abyte >= 0xA4 && abyte <= 0xAF))
+         goto decode_failure;
 
       switch (abyte) {
       /* According to the Intel manual, "repne movs" should never occur, but
        * in practice it has happened, so allow for it here... */
       case 0xA4: sz = 1;   /* REPNE MOVS<sz> fallthrough */
       case 0xA5: 
-         dis_REP_op ( &dres, X86CondNZ, dis_MOVS, sz, eip_orig,
+         dis_REP_op ( &dres, X86CondNZ, dis_MOVS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repne movs" );
          break;
 
       case 0xA6: sz = 1;   /* REPNE CMP<sz> fallthrough */
       case 0xA7:
-         dis_REP_op ( &dres, X86CondNZ, dis_CMPS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondNZ, dis_CMPS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repne cmps" );
          break;
 
       case 0xAA: sz = 1;   /* REPNE STOS<sz> fallthrough */
       case 0xAB:
-         dis_REP_op ( &dres, X86CondNZ, dis_STOS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondNZ, dis_STOS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repne stos" );
          break;
 
       case 0xAE: sz = 1;   /* REPNE SCAS<sz> fallthrough */
       case 0xAF:
-         dis_REP_op ( &dres, X86CondNZ, dis_SCAS, sz, eip_orig,
+         dis_REP_op ( &dres, X86CondNZ, dis_SCAS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repne scas" );
          break;
 
@@ -15083,11 +15162,11 @@ DisResult disInstr_X86_WRK (
       for the rest, it means REP) */
    case 0xF3: { 
       Addr32 eip_orig = guest_EIP_bbstart + delta_start;
-      abyte = getIByte(delta); delta++;
+      if (!dis_post_rep_prefixes(&delta, &n_prefixes, &sz, &sorb, &abyte))
+         goto decode_failure;
 
-      if (abyte == 0x66) { sz = 2; abyte = getIByte(delta); delta++; }
-
-      if (sorb != 0 && abyte != 0x0F) goto decode_failure;
+      if (sorb != 0 && abyte != 0x0F && !(abyte >= 0xA4 && abyte <= 0xAF))
+         goto decode_failure;
 
       switch (abyte) {
       case 0x0F:
@@ -15107,31 +15186,31 @@ DisResult disInstr_X86_WRK (
 
       case 0xA4: sz = 1;   /* REP MOVS<sz> fallthrough */
       case 0xA5:
-         dis_REP_op ( &dres, X86CondAlways, dis_MOVS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondAlways, dis_MOVS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "rep movs" );
          break;
 
       case 0xA6: sz = 1;   /* REPE CMP<sz> fallthrough */
       case 0xA7:
-         dis_REP_op ( &dres, X86CondZ, dis_CMPS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondZ, dis_CMPS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repe cmps" );
          break;
 
       case 0xAA: sz = 1;   /* REP STOS<sz> fallthrough */
       case 0xAB:
-         dis_REP_op ( &dres, X86CondAlways, dis_STOS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondAlways, dis_STOS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "rep stos" );
          break;
 
       case 0xAC: sz = 1;   /* REP LODS<sz> fallthrough */
       case 0xAD:
-         dis_REP_op ( &dres, X86CondAlways, dis_LODS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondAlways, dis_LODS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "rep lods" );
          break;
 
       case 0xAE: sz = 1;   /* REPE SCAS<sz> fallthrough */
       case 0xAF: 
-         dis_REP_op ( &dres, X86CondZ, dis_SCAS, sz, eip_orig, 
+         dis_REP_op ( &dres, X86CondZ, dis_SCAS, sz, sorb, eip_orig,
                              guest_EIP_bbstart+delta, "repe scas" );
          break;
       
@@ -15211,18 +15290,23 @@ DisResult disInstr_X86_WRK (
    /* ------------------------ XLAT ----------------------- */
 
    case 0xD7: /* XLAT */
-      if (sz != 4) goto decode_failure; /* sz == 2 is also allowed (0x66) */
+      if (sz != 4 && sz != 2) goto decode_failure;
       putIReg( 
          1, 
          R_EAX/*AL*/,
          loadLE(Ity_I8, 
                 handleSegOverride( 
                    sorb, 
-                   binop(Iop_Add32, 
-                         getIReg(4, R_EBX), 
-                         unop(Iop_8Uto32, getIReg(1, R_EAX/*AL*/))))));
+                   current_sz_addr == 4
+                      ? binop(Iop_Add32,
+                              getIReg(4, R_EBX),
+                              unop(Iop_8Uto32, getIReg(1, R_EAX/*AL*/)))
+                      : unop(Iop_16Uto32,
+                             binop(Iop_Add16,
+                                   getIReg(2, R_EBX),
+                                   unop(Iop_8Uto16, getIReg(1, R_EAX/*AL*/)))))));
 
-      DIP("xlat%c [ebx]\n", nameISize(sz));
+      DIP("xlat%c [%s]\n", nameISize(sz), current_sz_addr == 4 ? "ebx" : "bx");
       break;
 
    /* ------------------------ IN / OUT ----------------------- */
