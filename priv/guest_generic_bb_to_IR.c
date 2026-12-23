@@ -1050,6 +1050,18 @@ static IRSB* disassemble_basic_block_till_stop(
       vassert(imark->Ist.IMark.len == 0);
       imark->Ist.IMark.len = dres.len;
 
+      /* The MIPS front end disassembles a branch together with its delay slot,
+         and adds an instruction mark for the delay slot. */
+      if (arch_guest == VexArchMIPS32 || arch_guest == VexArchMIPS64) {
+         for (Int i = first_stmt_idx + 1; i < irbb->stmts_used; i++) {
+            const IRStmt* st = irbb->stmts[i];
+            if (st->tag == Ist_IMark) {
+               imark->Ist.IMark.len -= st->Ist.IMark.len;
+               (*n_instrs)++;
+            }
+         }
+      }
+
       /* Print the resulting IR, if needed. */
       if (vex_traceflags & VEX_TRACE_FE) {
          for (Int i = first_stmt_idx; i < irbb->stmts_used; i++) {
