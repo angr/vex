@@ -25035,6 +25035,9 @@ decode_success:
          if (branch_or_jump(guest_code + delta) ||
              branch_or_link_likely(guest_code + delta)) {
             guest_PC_curr_instr += 4;
+            /* The delay slot is a separate instruction. bb_to_IR subtracts its
+               length from the length of the branch. */
+            stmt(IRStmt_IMark(guest_PC_curr_instr, 4, 0));
             dres = disInstr_MIPS_WRK(delta64 + 4, archinfo, abiinfo, sigill_diag);
             dres.len = 8;
          } else {
